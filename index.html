@@ -64,7 +64,7 @@ h3{margin:0 0 10px;font-size:15px}
 var K='snacks_db_v1', RK='snacks_rev', DK='snacks_dev', LK='snacks_local';
 var db, LS, tab='dash', ST={store:{}}, PM={}, carts={sale:[],pur:[],sup:[]}, editing=null, q='';
 
-function init(){return{v:1,set:{name:'محلات أبو صلاح للتسالي',shops:[{id:'s1',name:'محل ١'},{id:'s2',name:'محل ٢'}],up:0},
+function init(){return{v:1,reset:0,set:{name:'محلات أبو صلاح للتسالي',shops:[{id:'s1',name:'محل ١'},{id:'s2',name:'محل ٢'}],up:0},
   products:[],purchases:[],supplies:[],sales:[],expenses:[],adjusts:[]}}
 
 function load(){
@@ -114,10 +114,21 @@ var COLS=['products','purchases','supplies','sales','expenses','adjusts'];
 function mergeInto(local,remote){
   if(!remote||typeof remote!='object')return false;
   var ch=false;
+  var rr=remote.reset||0,lr=local.reset||0;
+  if(rr>lr){
+    var f=init();f.reset=rr;
+    f.set=Object.assign({},init().set,remote.set||{});
+    if(!f.set.shops||!f.set.shops.length)f.set.shops=init().set.shops;
+    COLS.forEach(function(k){f[k]=(remote[k]||[]).filter(function(x){return x&&x.id})});
+    Object.keys(local).forEach(function(k){delete local[k]});
+    Object.keys(f).forEach(function(k){local[k]=f[k]});
+    return true;
+  }
   COLS.forEach(function(k){
     var m={};(local[k]||[]).forEach(function(x){if(x&&x.id)m[x.id]=x});
     (remote[k]||[]).forEach(function(x){
       if(!x||!x.id)return;
+      if((x.up||0)<lr)return;
       var o=m[x.id];
       if(!o||((x.up||0)>(o.up||0))){m[x.id]=x;ch=true}
     });
@@ -537,7 +548,7 @@ function importJSON(s){
 function wipe(){
   if(!confirm('مسح كل بيانات الجهاز ده؟ (خد نسخة احتياطية الأول)'))return;
   if(!confirm('متأكد؟ الخطوة دي مش بترجع.'))return;
-  db=init();saveLocal();lastPushed='';render();
+  db=init();db.reset=Date.now();saveLocal();lastPushed='';save();render();
 }
 
 /* ============ التشغيل ============ */
