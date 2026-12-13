@@ -96,7 +96,7 @@ function pm(id){return PM[id]||null}
 function prodName(id){var p=pm(id);return p?p.name:'(صنف محذوف)'}
 function isW(p){return p&&p.unit=='w'}
 function unitName(p){return isW(p)?'كجم':((p&&p.un)||'قطعة')}
-function qtxt(p,q){if(!p)return f(q);if(isW(p)){return q>=1000?(f(q/1000)+' كجم'):(f(q)+' جم')}return f(q)+' '+unitName(p)}
+function qtxt(p,q){if(!p)return f(q);if(isW(p)){return Math.abs(q)>=1000?(f(q/1000)+' كجم'):(f(q)+' جم')}return f(q)+' '+unitName(p)}
 function priceTxt(p){return isW(p)?(money(p.price)+' / كجم'):(money(p.price)+' / '+unitName(p))}
 
 /* ============ المزامنة (Supabase - نفس مشروع برنامج المعرض، صف رقم 2) ============ */
@@ -309,7 +309,9 @@ function supBanner(){
 }
 function delSupply(id){
   var x=live(db.supplies).filter(function(s){return s.id==id})[0];if(!x)return;
-  if(!confirm('تراجع عن التوريد ده؟\n'+supLinesTxt(x)+' — للمحل '+shopName(x.shop)+'\nالكميات هترجع لمخزون المخزن وتنقص من المحل.'))return;
+  var neg=(x.lines||[]).filter(function(l){return stk(x.shop,l.p)-l.qty<0});
+  var warn=neg.length?('\n\n⚠ بعد التراجع رصيد المحل هيبقى بالسالب في: '+neg.map(function(l){return prodName(l.p)+' ('+qtxt(pm(l.p),stk(x.shop,l.p)-l.qty)+')'}).join('، ')+'\nغالبًا البضاعة دي اتباعت خلاص — لو ده صح، صلّح الرصيد بتسوية جرد بعد التراجع.'):'';
+  if(!confirm('تراجع عن التوريد ده؟\n'+supLinesTxt(x)+' — للمحل '+shopName(x.shop)+'\nالكميات هترجع لمخزون المخزن وتنقص من المحل.'+warn))return;
   x.d=1;x.up=Date.now();
   if(SUPF.last&&SUPF.last.id==id)SUPF.last=null;
   save();render();
@@ -333,7 +335,12 @@ pages.store=function(){
   });
   var purTot=carts.pur.reduce(function(s,it){return s+lineTotal(it)},0);
   var sl=supList();
-  var logRows=sl.slice(0,20).map(function(x){return row([x.date,'<b>'+esc(shopName(x.shop))+'</b>',supLinesTxt(x),money(supCost(x)),'<button class="btn s r" onclick="delSupply(\''+x.id+'\')">تراجع</button>'])});
+  var logRows=sl.slice(0,20).map(function(x){
+    return '<div style="padding:9px 0;border-bottom:1px solid var(--bd)"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">'+
+      '<div style="min-width:0"><b>'+esc(shopName(x.shop))+'</b> <span class="badge">'+x.date+'</span>'+
+      '<div class="hint">'+supLinesTxt(x)+' — بالتكلفة '+money(supCost(x))+'</div></div>'+
+      '<button class="btn s r" style="flex-shrink:0" onclick="delSupply(\''+x.id+'\')">تراجع</button></div></div>';
+  });
   return supBanner()+
    '<div class="card"><h3>📥 استلام بضاعة للمخزن</h3><div class="form">'+
     '<div><label>الصنف</label><select id="pur_p" onchange="unitUI(\'pur\')">'+opts+'</select><div style="margin-top:4px"><button class="btn s m" onclick="quickProd(\'pur\')">➕ صنف جديد</button></div></div>'+
@@ -352,7 +359,7 @@ pages.store=function(){
     '<button class="btn" onclick="cartAdd(\'sup\')">إضافة</button></div>'+
     tbl(['الصنف','الكمية','المتاح في المخزن',''],supRows)+
     '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap"><div class="hint">التوريد بيتسجل باسم المحل اللي فوق، ومش ممكن تورّد أكتر من اللي في المخزن.</div><button class="btn g" onclick="saveSup()">تأكيد التوريد لـ '+esc(sname)+'</button></div></div>'+
-   '<div class="card"><h3>سجل التوريدات للمحلات</h3>'+(logRows.length?tbl(['التاريخ','المحل','الأصناف','بالتكلفة',''],logRows):'<div class="hint">لسه مفيش توريدات مسجّلة.</div>')+'</div>'+
+   '<div class="card"><h3>سجل التوريدات للمحلات</h3>'+(logRows.length?logRows.join(''):'<div class="hint">لسه مفيش توريدات مسجّلة.</div>')+'</div>'+
    '<div class="card"><h3>🏬 مخزون المخزن</h3>'+tbl(['الصنف','المتبقي','الحد الأدنى','التكلفة','قيمة المخزون'],stRows)+'</div>'+
    '<div class="card"><h3>تسوية جرد</h3><div class="form">'+
     selBox('adj_loc','المكان',[['store','المخزن']].concat(db.set.shops.map(function(s){return [s.id,s.name]})))+
@@ -370,9 +377,13 @@ pages.shops=function(){
     var sd=live(db.sales).filter(function(x){return x.shop==s.id&&x.date==t});
     var tot=sd.reduce(function(a,x){return a+x.total},0);
     var sl=supList(s.id);
-    var supRows=sl.slice(0,5).map(function(x){return row([x.date,supLinesTxt(x),(LS.role=='store'?'<button class="btn s r" onclick="delSupply(\''+x.id+'\')">تراجع</button>':'')])});
+    var supRows=sl.slice(0,5).map(function(x){
+      return '<div style="padding:8px 0;border-bottom:1px solid var(--bd)"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">'+
+        '<div style="min-width:0"><span class="badge">'+x.date+'</span><div class="hint">'+supLinesTxt(x)+'</div></div>'+
+        (LS.role=='store'?'<button class="btn s r" style="flex-shrink:0" onclick="delSupply(\''+x.id+'\')">تراجع</button>':'')+'</div></div>';
+    });
     return '<div class="card"><h3>'+esc(s.name)+'</h3><div class="grid" style="margin-bottom:10px"><div class="stat"><small>مبيعات النهاردة</small><b>'+money(tot)+'</b></div><div class="stat"><small>عدد العمليات</small><b>'+f(sd.length)+'</b></div><div class="stat"><small>قيمة المخزون بسعر البيع</small><b>'+money(list.reduce(function(a,p){return a+stVal(p,Math.max(0,stk(s.id,p.id)),p.price)},0))+'</b></div><div class="stat"><small>آخر توريد من المخزن</small><b style="font-size:15px">'+(sl.length?sl[0].date:'—')+'</b></div></div>'+tbl(['الصنف','المتبقي','القيمة'],rows)+
-    '<h3 style="margin-top:14px">التوريدات المستلمة ('+f(sl.length)+')</h3>'+(supRows.length?tbl(['التاريخ','الأصناف',''],supRows):'<div class="hint">لسه مفيش توريد للمحل ده.</div>')+'</div>';
+    '<h3 style="margin-top:14px">التوريدات المستلمة ('+f(sl.length)+')</h3>'+(supRows.length?supRows.join(''):'<div class="hint">لسه مفيش توريد للمحل ده.</div>')+'</div>';
   }).join('');
   return blocks;
 };
