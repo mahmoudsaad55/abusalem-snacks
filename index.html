@@ -292,18 +292,50 @@ pages.sell=function(){
     '<div><button class="btn m" onclick="cartClear(\'sale\')">تفريغ</button> <button class="btn g" onclick="saveSale()">حفظ البيع</button></div></div></div>';
 };
 
+/* ============ التوريد من المخزن للمحل ============ */
+var SUPF={last:null,shop:null};
+function supShopId(){return SUPF.shop||((db.set.shops[0]||{}).id)}
+function supPick(){var e=$('sup_shop');if(e)SUPF.shop=e.value;render()}
+function supList(shopId){
+  return live(db.supplies).filter(function(x){return !shopId||x.shop==shopId}).sort(function(a,b){return (b.up||0)-(a.up||0)})
+}
+function supLinesTxt(x){return (x.lines||[]).map(function(l){return esc(prodName(l.p))+' '+qtxt(pm(l.p),l.qty)}).join('، ')}
+function supCost(x){return (x.lines||[]).reduce(function(s,l){var p=pm(l.p);return s+((p&&p.cost)?(isW(p)?(l.qty/1000)*p.cost:l.qty*p.cost):0)},0)}
+function supBanner(){
+  var L=SUPF.last;if(!L)return '';
+  var items=(L.lines||[]).map(function(l){return esc(prodName(l.p))+' '+qtxt(pm(l.p),l.qty)}).join('، ');
+  var after=(L.lines||[]).map(function(l){var p=pm(l.p);return esc(prodName(l.p))+' — في المخزن: <b>'+qtxt(p,Math.max(0,stk('store',l.p)))+'</b>، في '+esc(shopName(L.shop))+': <b>'+qtxt(p,stk(L.shop,l.p))+'</b>'}).join('<br>');
+  return '<div class="card" style="border-color:var(--ok);background:rgba(21,128,61,.08)"><h3 style="color:var(--ok);margin-bottom:6px">✅ تم توريد '+items+' للمحل '+esc(shopName(L.shop))+'</h3><div class="hint">'+L.date+'<br>'+after+'</div><div style="margin-top:8px"><button class="btn s m" onclick="SUPF.last=null;render()">تمام</button></div></div>';
+}
+function delSupply(id){
+  var x=live(db.supplies).filter(function(s){return s.id==id})[0];if(!x)return;
+  if(!confirm('تراجع عن التوريد ده؟\n'+supLinesTxt(x)+' — للمحل '+shopName(x.shop)+'\nالكميات هترجع لمخزون المخزن وتنقص من المحل.'))return;
+  x.d=1;x.up=Date.now();
+  if(SUPF.last&&SUPF.last.id==id)SUPF.last=null;
+  save();render();
+}
+
 pages.store=function(){
   var list=live(db.products).sort(function(a,b){return a.name.localeCompare(b.name,'ar')});
   if(!list.length)return '<div class="card"><h3>مفيش أصناف لسه</h3><p class="hint">ضيف صنف من هنا على طول، من غير ما تسيب شاشة المخزن.</p><div style="margin-top:8px"><button class="btn" onclick="quickProd(\'pur\')">➕ إضافة صنف جديد</button></div></div>';
   var opts=list.map(function(p){return '<option value="'+p.id+'">'+esc(p.name)+' — '+priceTxt(p)+'</option>'}).join('');
+  var supOpts=list.map(function(p){return '<option value="'+p.id+'">'+esc(p.name)+' — متاح في المخزن: '+qtxt(p,stk('store',p.id))+'</option>'}).join('');
+  var shops=(db.set.shops||[]);
+  var sid=supShopId(), sname=shopName(sid);
   var stRows=list.map(function(p){
     var s=stk('store',p.id),low=p.min>0&&s<p.min;
     return row([esc(p.name),'<span class="'+(low?'bad':'')+'">'+qtxt(p,s)+'</span>',qtxt(p,p.min||0),money((p.cost||0)),money(stVal(p,Math.max(0,s),p.cost))]);
   });
   var purRows=carts.pur.map(function(it,i){return row([esc(prodName(it.p)),qtxt(pm(it.p),it.qty),money(it.price),'<b>'+money(lineTotal(it))+'</b>','<button class="btn s r" onclick="cartDel(\'pur\','+i+')">حذف</button>'])});
-  var supRows=carts.sup.map(function(it,i){return row([esc(prodName(it.p)),qtxt(pm(it.p),it.qty),'<button class="btn s r" onclick="cartDel(\'sup\','+i+')">حذف</button>'])});
+  var supRows=carts.sup.map(function(it,i){
+    var p=pm(it.p),av=stk('store',it.p),over=it.qty>av;
+    return row([esc(prodName(it.p)),qtxt(p,it.qty),'<span class="'+(over?'bad':'ok')+'">'+qtxt(p,av)+'</span>','<button class="btn s r" onclick="cartDel(\'sup\','+i+')">حذف</button>'])
+  });
   var purTot=carts.pur.reduce(function(s,it){return s+lineTotal(it)},0);
-  return '<div class="card"><h3>📥 استلام بضاعة للمخزن</h3><div class="form">'+
+  var sl=supList();
+  var logRows=sl.slice(0,20).map(function(x){return row([x.date,'<b>'+esc(shopName(x.shop))+'</b>',supLinesTxt(x),money(supCost(x)),'<button class="btn s r" onclick="delSupply(\''+x.id+'\')">تراجع</button>'])});
+  return supBanner()+
+   '<div class="card"><h3>📥 استلام بضاعة للمخزن</h3><div class="form">'+
     '<div><label>الصنف</label><select id="pur_p" onchange="unitUI(\'pur\')">'+opts+'</select><div style="margin-top:4px"><button class="btn s m" onclick="quickProd(\'pur\')">➕ صنف جديد</button></div></div>'+
     '<div><label>الكمية</label><input id="pur_q" type="number" inputmode="decimal" placeholder="0"></div>'+
     '<div id="pur_unbox"><label>الوحدة</label><select id="pur_un"><option value="kg">كيلو</option><option value="g">جرام</option></select></div>'+
@@ -312,14 +344,15 @@ pages.store=function(){
     tbl(['الصنف','الكمية','التكلفة','الإجمالي',''],purRows)+
     '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px"><div class="big">'+money(purTot)+'</div><button class="btn g" onclick="savePur()">حفظ الاستلام</button></div>'+
     '<div class="hint" style="margin-top:6px">سعر التكلفة اللي بتكتبه هنا بيحدّث تكلفة الصنف تلقائيًا. لو البضاعة جاية من مورد، الأحسن تسجّلها من تبويب <b>الموردين</b> عشان تتحسب على حسابه.</div></div>'+
-   '<div class="card"><h3>🚚 توريد لمحل</h3><div class="form">'+
-    selBox('sup_shop','المحل',db.set.shops.map(function(s){return [s.id,s.name]}))+
-    '<div><label>الصنف</label><select id="sup_p" onchange="unitUI(\'sup\')">'+opts+'</select><div style="margin-top:4px"><button class="btn s m" onclick="quickProd(\'sup\')">➕ صنف جديد</button></div></div>'+
+   '<div class="card"><h3>🚚 توريد من المخزن إلى: '+esc(sname)+'</h3><div class="form">'+
+    '<div><label>المحل اللي هيستلم</label><select id="sup_shop" onchange="supPick()">'+shops.map(function(s){return '<option value="'+esc(s.id)+'"'+(s.id==sid?' selected':'')+'>'+esc(s.name)+'</option>'}).join('')+'</select></div>'+
+    '<div><label>الصنف</label><select id="sup_p" onchange="unitUI(\'sup\')">'+supOpts+'</select><div style="margin-top:4px"><button class="btn s m" onclick="quickProd(\'sup\')">➕ صنف جديد</button></div></div>'+
     '<div><label>الكمية</label><input id="sup_q" type="number" inputmode="decimal" placeholder="0"></div>'+
     '<div id="sup_unbox"><label>الوحدة</label><select id="sup_un"><option value="kg">كيلو</option><option value="g">جرام</option></select></div>'+
     '<button class="btn" onclick="cartAdd(\'sup\')">إضافة</button></div>'+
-    tbl(['الصنف','الكمية',''],supRows)+
-    '<div style="text-align:left;margin-top:10px"><button class="btn g" onclick="saveSup()">تأكيد التوريد</button></div></div>'+
+    tbl(['الصنف','الكمية','المتاح في المخزن',''],supRows)+
+    '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap"><div class="hint">التوريد بيتسجل باسم المحل اللي فوق، ومش ممكن تورّد أكتر من اللي في المخزن.</div><button class="btn g" onclick="saveSup()">تأكيد التوريد لـ '+esc(sname)+'</button></div></div>'+
+   '<div class="card"><h3>سجل التوريدات للمحلات</h3>'+(logRows.length?tbl(['التاريخ','المحل','الأصناف','بالتكلفة',''],logRows):'<div class="hint">لسه مفيش توريدات مسجّلة.</div>')+'</div>'+
    '<div class="card"><h3>🏬 مخزون المخزن</h3>'+tbl(['الصنف','المتبقي','الحد الأدنى','التكلفة','قيمة المخزون'],stRows)+'</div>'+
    '<div class="card"><h3>تسوية جرد</h3><div class="form">'+
     selBox('adj_loc','المكان',[['store','المخزن']].concat(db.set.shops.map(function(s){return [s.id,s.name]})))+
@@ -336,7 +369,10 @@ pages.shops=function(){
     var rows=list.map(function(p){var q2=stk(s.id,p.id);if(!q2&&!p.min)return null;return row([esc(p.name),'<span class="'+(q2<=0?'bad':'')+'">'+qtxt(p,q2)+'</span>',money(stVal(p,Math.max(0,q2),p.price))])}).filter(Boolean);
     var sd=live(db.sales).filter(function(x){return x.shop==s.id&&x.date==t});
     var tot=sd.reduce(function(a,x){return a+x.total},0);
-    return '<div class="card"><h3>'+esc(s.name)+'</h3><div class="grid" style="margin-bottom:10px"><div class="stat"><small>مبيعات النهاردة</small><b>'+money(tot)+'</b></div><div class="stat"><small>عدد العمليات</small><b>'+f(sd.length)+'</b></div><div class="stat"><small>قيمة المخزون بسعر البيع</small><b>'+money(list.reduce(function(a,p){return a+stVal(p,Math.max(0,stk(s.id,p.id)),p.price)},0))+'</b></div></div>'+tbl(['الصنف','المتبقي','القيمة'],rows)+'</div>';
+    var sl=supList(s.id);
+    var supRows=sl.slice(0,5).map(function(x){return row([x.date,supLinesTxt(x),(LS.role=='store'?'<button class="btn s r" onclick="delSupply(\''+x.id+'\')">تراجع</button>':'')])});
+    return '<div class="card"><h3>'+esc(s.name)+'</h3><div class="grid" style="margin-bottom:10px"><div class="stat"><small>مبيعات النهاردة</small><b>'+money(tot)+'</b></div><div class="stat"><small>عدد العمليات</small><b>'+f(sd.length)+'</b></div><div class="stat"><small>قيمة المخزون بسعر البيع</small><b>'+money(list.reduce(function(a,p){return a+stVal(p,Math.max(0,stk(s.id,p.id)),p.price)},0))+'</b></div><div class="stat"><small>آخر توريد من المخزن</small><b style="font-size:15px">'+(sl.length?sl[0].date:'—')+'</b></div></div>'+tbl(['الصنف','المتبقي','القيمة'],rows)+
+    '<h3 style="margin-top:14px">التوريدات المستلمة ('+f(sl.length)+')</h3>'+(supRows.length?tbl(['التاريخ','الأصناف',''],supRows):'<div class="hint">لسه مفيش توريد للمحل ده.</div>')+'</div>';
   }).join('');
   return blocks;
 };
@@ -648,12 +684,17 @@ function savePur(){
 }
 function saveSup(){
   if(!carts.sup.length)return alert('مفيش حاجة في القائمة');
-  var shop=$('sup_shop')?$('sup_shop').value:(db.set.shops[0]||{}).id;
+  var shop=$('sup_shop')?$('sup_shop').value:supShopId();
+  if(!shop)return alert('اختار المحل');
   var lines=carts.sup.map(function(it){return {p:it.p,qty:it.qty}});
   var short=lines.filter(function(l){return stk('store',l.p)<l.qty});
-  if(short.length&&!confirm('الكمية دي أكتر من المتاح في المخزن ('+short.map(function(l){return prodName(l.p)}).join('، ')+').\nأكمل التوريد؟'))return;
-  db.supplies.push({id:uid(),date:today(),shop:shop,lines:lines,up:Date.now()});
-  carts.sup=[];save();render();
+  if(short.length)return alert('مش ممكن تورّد أكتر من اللي في المخزن:\n'+short.map(function(l){return prodName(l.p)+' — المطلوب '+qtxt(pm(l.p),l.qty)+' والمتاح '+qtxt(pm(l.p),Math.max(0,stk('store',l.p)))}).join('\n')+'\n\nسجّل استلام بضاعة للمخزن الأول (أو تسوية جرد) وبعد كده ورّد.');
+  var id=uid();
+  db.supplies.push({id:id,date:today(),shop:shop,lines:lines,up:Date.now()});
+  carts.sup=[];
+  SUPF.shop=shop;
+  SUPF.last={id:id,shop:shop,lines:lines,date:today()};
+  save();render();window.scrollTo(0,0);
 }
 function saveAdj(){
   var loc=$('adj_loc').value,p=$('adj_p').value,q2=parseFloat($('adj_q').value||'0');
