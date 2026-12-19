@@ -112,6 +112,9 @@ function updSyn(){var e=$('syn');if(e)e.textContent=syncTxt();var e2=$('syn2');i
 function schedPush(){if(pushT)clearTimeout(pushT);pushT=setTimeout(doPush,900)}
 
 var COLS=['products','purchases','supplies','sales','expenses','adjusts','suppliers','spays'];
+function recTotal(d){if(!d)return 0;var n=0;COLS.forEach(function(k){n+=((d[k]||[]).length)});return n}
+function resetOf(d){return (d&&d.reset)||0}
+/* دمج بالسجلات: بنضيف ونحدّث بس. مفيش سجل بيتشال غير لما السجل نفسه يبقى متسجل إنه محذوف (d) */
 function mergeInto(local,remote){
   if(!remote||typeof remote!='object')return false;
   var ch=false;
@@ -147,25 +150,36 @@ async function fetchRow(){
   if(!r.ok)throw new Error('http '+r.status);
   var a=await r.json();return (a&&a[0])||null;
 }
+/* القراءة بتتأكد الأول: لو معرفناش نقرا، بنرجع null ومش بنرفع حاجة */
 async function pull(force){
   try{
     var row=await fetchRow();
-    if(row&&row.rev>(lastRev||0)){
+    if(row){
       var changed=false;
       if(row.device!==LS.dev)changed=mergeInto(db,row.data);
-      lastRev=row.rev;try{localStorage.setItem(RK,''+row.rev)}catch(e){}
+      if((row.rev||0)>(lastRev||0)){lastRev=row.rev;try{localStorage.setItem(RK,''+row.rev)}catch(e){}}
       if(changed){saveLocal();if(force!==false&&!editing)render()}
+      if(changed&&recTotal(db)>recTotal(row.data)&&resetOf(db)===resetOf(row.data))schedPush();
     }
     return row;
   }catch(e){return null}
 }
+/* الرفع مش بيحصل غير بعد قراءة ناجحة. ومفيش رفع لنسخة فاضية فوق بيانات موجودة */
 async function doPush(){
   pushT=null;
+  var row=null;
+  try{row=await fetchRow()}
+  catch(e){syncNote='مش قادر أتأكد من البيانات الأونلاين — مش هرفع دلوقتي';updSyn();return}
+  if(row&&row.device!==LS.dev){if(mergeInto(db,row.data))saveLocal()}
+  if(row&&recTotal(db)===0&&recTotal(row.data)>0&&resetOf(db)<=resetOf(row.data)){
+    syncNote='في بيانات على السيرفر — بنجيبها الأول بدل ما نرفع نسخة فاضية';updSyn();
+    await pull(false);return;
+  }
+  var js=JSON.stringify(db);
+  if(row&&js===lastPushed){updSyn();return}
+  var rev=Date.now(), base=Math.max(lastRev||0,(row&&row.rev)||0);
+  if(rev<=base)rev=base+1;
   try{
-    await pull(false);
-    var js=JSON.stringify(db);
-    if(js===lastPushed){updSyn();return}
-    var rev=Date.now();if(rev<=lastRev)rev=lastRev+1;
     var r=await fetch(SBU+'/rest/v1/showroom_state',{method:'POST',headers:sbH(1),body:JSON.stringify({id:ROW,rev:rev,device:LS.dev,data:db})});
     if(r.ok){
       lastRev=rev;lastPushed=js;syncNote='';
@@ -825,14 +839,17 @@ function wipe(){
 async function boot(){
   load();
   render();
+  
+  
   var row=null;try{row=await Promise.race([fetchRow(),new Promise(function(res){setTimeout(function(){res(null)},6000)})])}catch(e){}
   if(row){
     var ch=false;
-    if(row.rev>(lastRev||0)){ch=mergeInto(db,row.data);lastRev=row.rev;try{localStorage.setItem(RK,''+row.rev)}catch(e){}saveLocal()}
-    lastPushed='';
-    if(ch&&!editing)render();
+    if(row.device!==LS.dev)ch=mergeInto(db,row.data);
+    if((row.rev||0)>(lastRev||0)){lastRev=row.rev;try{localStorage.setItem(RK,''+row.rev)}catch(e){}}
+    if(ch){saveLocal();if(!editing)render()}
   }
-  doPush();
+  lastPushed='';
+  if(!row||recTotal(db)>recTotal(row.data)||resetOf(db)>resetOf(row.data))doPush();
   setInterval(function(){if(!document.hidden)pull()},10000);
   document.addEventListener('visibilitychange',function(){if(!document.hidden){pull();}});
   window.addEventListener('online',function(){doPush()});
